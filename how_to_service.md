@@ -1,63 +1,87 @@
-# how_to_service.md — APIC as a Windows Service
+# APIC Windows service mode is unsupported
 
-`apic.exe` runs in two modes from the same binary:
+This file keeps its old name for compatibility, but the instructions it used to
+contain are obsolete. **Do not register APIC as a Windows service. Do not spend
+time trying to make it work.**
 
-- **console mode** (no arguments) — interactive window, for development and debugging
-- **service mode** (`apic.exe --service`) — runs under the Service Control Manager
+`apic.exe` still accepts `--service`, but QuickBooks Desktop cannot start from a
+service session. The observed failure is:
 
-The service mode is the production setup: starts at boot, restarts on crash, no window.
-
-## 1. Before registering — prepare the machine
-
-1. Build and deploy on the QuickBooks machine as usual:
-   - `./ask.sh` → task 1 (build)
-   - `./ask.sh` → task 6 (upload + sign) — the service runs exactly what task 6 uploads
-2. Point `apic_config.toml` at the **UNC path** of the company file — services never see
-   mapped drive letters (e.g. `Q:\`), only UNC paths:
-   ```toml
-   quickbooks_file = "\\\\YOUR-DC\\your$\\Path\\To\\Company File.qbw"
-   ```
-   The service account (see below) must be able to read/write that share.
-3. Stop any running console instance of `apic.exe` — port 8000 can only be held once.
-
-## 2. Register the service
-
-```cmd
-sc.exe create APIC binPath= "C:\path\to\apic.exe --service" start= auto obj= ".\serviceaccount" password= "<the service account password>"
-sc.exe description APIC "APIC - QuickBooks Desktop API bridge"
-sc.exe failure APIC reset= 86400 actions= restart/60000/restart/60000/restart/60000
-sc.exe start APIC
+```text
+CreateRequestProcessor: activation OK
+OpenConnection returned
+calling BeginSession (mode 2 = multi-user)
+COMException (0x80040408): Could not start QuickBooks.
 ```
 
-- The spaces after `binPath=` and `start=` are mandatory `sc.exe` syntax.
-- `obj= ".\serviceaccount"` runs the service as the account that can reach the QuickBooks
-  share — without it, QB can't open the file and `/test/` fails.
-- The account password appears in cmd history once — use `Alt+F7` or close the window.
-- `failure` adds automatic restart-on-crash (3 attempts, 60 s apart, counter resets after a day).
+The reason is the runtime context, not the config or credentials: QBXML needs an
+interactive desktop session, while Windows services run in Session 0. Changing
+service accounts, passwords, UNC paths, failure actions, or signing will not fix
+`0x80040408`.
 
-## 3. Verify
+## Remove an existing service
 
-```cmd
+From elevated PowerShell/Terminal:
+
+```powershell
+sc.exe stop APIC
+sc.exe delete APIC
 sc.exe query APIC
 ```
-Expected: `STATE: 4 RUNNING`. Then hit the test endpoint (e.g. `./ask.sh` → task 25 in the
-matching project): `{"testing quickbooks file access":"True"}`.
 
-Logs are written to `logs\apic_server.txt` next to the exe (day-rolled) — in service mode
-there is no console to watch.
+`sc.exe query APIC` should report that the service does not exist. This only
+removes the service registration; `apic.exe`, `apic_config.toml`, and logs stay
+on disk.
 
-## 4. Maintenance
+## Supported production setup
 
-- Code change → task 1 → task 6 → `sc.exe stop APIC` → overwrite the exe → `sc.exe start APIC`.
-- `sc.exe stop` / `start` / `restart` APIC for maintenance windows.
-- `sc.exe delete APIC` removes the service entirely (binary stays on disk).
-- To debug interactively: `sc.exe stop APIC`, then run `apic.exe` without arguments —
-  stop the service first or port 8000 conflicts.
+Run APIC as the logged-in user via Task Scheduler.
 
-## 5. What does not change
+1. Build and deploy as usual:
+   - `./ask.sh` → task 1 (build)
+   - `./ask.sh` → task 6 (upload + sign)
+2. Put `apic_config.toml` next to `apic.exe` and use a UNC company-file path:
+   ```toml
+   quickbooks_file = '\\FILESERVER\New QB File$\shining light body jewelry - working.qbw'
+   ```
+   UNC avoids mapped-drive timing issues at logon and is readable by the account
+   that has the QuickBooks grant.
+3. Stop any running `apic.exe` so port 8000 is free.
+4. Open **Task Scheduler** → **Create Task**:
+   - **General**: name `APIC`; select **Run only when user is logged on**; use the
+     same account that owns the QuickBooks automatic-login grant.
+   - **Triggers**: **At log on** for that user.
+   - **Actions**: **Start a program** → `C:\APIC\apic.exe`. Add **no arguments**;
+     do **not** add `--service`.
+   - **Settings**: leave **Run with highest privileges** unchecked unless
+     QuickBooks is also run elevated.
+5. Right-click the task → **Run**, or log off/on. A console window is expected.
+   Logs also go to `logs\apic_server.txt` beside the exe.
 
-- QuickBooks automatic-login grant — the grant keys on the signing certificate + app name,
-  not on process type; no re-authorization is needed for a service.
-- Same binary, same code, same port 8000, same endpoints — `sapir` / `stock` clients unchanged.
-- One persistent QuickBooks session per process (created on first QB call, reused afterwards,
-  closed on service stop).
+## Verify
+
+From your dev machine:
+
+```bash
+./ask.sh   # task 7 for HTTP/auth checks, task 8 for QuickBooks access
+```
+
+Task 8 should return:
+
+```json
+{"testing quickbooks file access":"True", ...}
+```
+
+If you see `"False"` and the APIC log shows `0x80040408`, APIC is not running in
+an interactive user session. Do not switch to a service — check the Task
+Scheduler setting **Run only when user is logged on**.
+
+## Maintenance
+
+- Stop: close the APIC console window, or `taskkill /IM apic.exe`.
+- Restart: Task Scheduler → **Run**, or log off/on.
+- After changing `apic_config.toml`, stop and start APIC again to reload it.
+- After a rebuild: task 1 → task 6 → stop APIC → overwrite the exe → start APIC.
+
+The QuickBooks automatic-login grant still depends on the signed exe and app
+name. The token still lives in `apic_config.toml` and does not rotate on rebuild.

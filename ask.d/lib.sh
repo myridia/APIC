@@ -62,3 +62,73 @@ apic_scp() {
     SSH_ASKPASS="$APIC_ASKPASS" SSH_ASKPASS_REQUIRE=force scp "$@"
   fi
 }
+
+apic_load_test_target() {
+  env_file=$1
+
+  APIC_HOST=${APIC_HOST:-$(apic_read_env "$env_file" APIC_HOST)}
+  APIC_PORT=${APIC_PORT:-$(apic_read_env "$env_file" APIC_PORT)}
+  APIC_BASE_URL=${APIC_BASE_URL:-$(apic_read_env "$env_file" APIC_BASE_URL)}
+  [ -n "$APIC_PORT" ] || APIC_PORT=8000
+
+  if [ -z "$APIC_BASE_URL" ]; then
+    if [ -z "$APIC_HOST" ] && [ -t 0 ]; then
+      printf "  APIC host/IP (example 192.168.0.10): "
+      IFS= read -r APIC_HOST || exit 1
+    fi
+    [ -n "$APIC_HOST" ] || {
+      printf "  APIC_HOST missing - run task 6 (Deploy), set APIC_HOST in .env, or set APIC_BASE_URL\n"
+      exit 1
+    }
+    APIC_BASE_URL="http://$APIC_HOST:$APIC_PORT"
+  fi
+  APIC_BASE_URL=${APIC_BASE_URL%/}
+
+  APIC_TOKEN=${APIC_TOKEN:-$(apic_read_env "$env_file" APIC_TOKEN)}
+  if [ -z "$APIC_TOKEN" ] && [ -t 0 ]; then
+    printf "  APIC token (input hidden): "
+    stty -echo 2>/dev/null
+    IFS= read -r APIC_TOKEN || { stty echo 2>/dev/null; exit 1; }
+    stty echo 2>/dev/null
+    printf "\n"
+  fi
+
+  export APIC_HOST APIC_PORT APIC_BASE_URL APIC_TOKEN
+}
+
+apic_curl() {
+  body_file=$1
+  use_token=$2
+  url=$3
+  shift 3
+
+  if [ "$use_token" = "1" ] && [ -n "$APIC_TOKEN" ]; then
+    curl -sS --max-time "${APIC_CURL_TIMEOUT:-20}" -o "$body_file" -w '%{http_code}' \
+      -H "X-APIc-Token: $APIC_TOKEN" "$@" "$url"
+  else
+    curl -sS --max-time "${APIC_CURL_TIMEOUT:-20}" -o "$body_file" -w '%{http_code}' \
+      "$@" "$url"
+  fi
+}
+
+apic_body() {
+  if [ -s "$1" ]; then
+    cat "$1"
+  else
+    printf '(empty)'
+  fi
+}
+
+apic_report() {
+  ok=$1
+  name=$2
+  detail=$3
+
+  if [ "$ok" -eq 0 ]; then
+    printf "  PASS  %s\n" "$name"
+  else
+    printf "  FAIL  %s\n" "$name"
+    [ -z "$detail" ] || printf "        %s\n" "$detail"
+    failed=1
+  fi
+}
