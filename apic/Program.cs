@@ -106,6 +106,7 @@ namespace apic
         public TomlTable Config { get; set; }
 
         private const int QbFileOpenMultiUser = 2;
+        private const int QbInvalidTicket = unchecked((int)0x8004040D);
         private const int GateTimeoutMs = 600000;
         private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
 
@@ -559,6 +560,21 @@ namespace apic
         }
 
 
+        private string Process_request(string xml)
+        {
+            try
+            {
+                return Rp.ProcessRequest(Session, xml);
+            }
+            catch (System.Runtime.InteropServices.COMException ex) when (ex.HResult == QbInvalidTicket)
+            {
+                Log.Information("Process_request: ticket " + Session + " is invalid, opening a new session and sending the request once more");
+                Mark_session_dead();
+                Ensure_session();
+                return Rp.ProcessRequest(Session, xml);
+            }
+        }
+
         public List<string> Send_xmls(List<string> xmls)
         {
             List<string> responses = new List<string>();
@@ -595,7 +611,7 @@ namespace apic
                         Log.Information("process " + (done + 1) + " of " + xmls.Count + " (payload " + (i == null ? 0 : i.Length) + " chars)");
                     }
 
-                    response = Rp.ProcessRequest(Session, i);
+                    response = Process_request(i);
                     responses.Add(response);
                     c--;
                     done++;
@@ -637,7 +653,7 @@ namespace apic
             {
                 Ensure_session();
                 Log.Information("Send_xml_impl: calling ProcessRequest");
-                response = Rp.ProcessRequest(Session, xml_str);
+                response = Process_request(xml_str);
                 Log.Information("Send_xml_impl: ProcessRequest returned (" + (response == null ? 0 : response.Length) + " chars)");
             }
             catch (Exception ex)

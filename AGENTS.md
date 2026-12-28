@@ -1,3 +1,5 @@
+Agent7: read Agents7.md first.
+
 # AGENTS.md — APIC
 
 ## What this is
@@ -76,7 +78,8 @@ interop and break the QuickBooks COM calls.
   on console shutdown (`ProcessExit`). The binary still contains a `--service`
   host path, but it is unsupported for QuickBooks (see Conventions).
 - `ask.sh` + `ask.d/` — task menu (1 Build, 2 Run, 3 Restore, 4 List packages,
-  5 Clean, 6 Deploy, 7 Test HTTP, 8 Test QuickBooks). Deploy uploads `apic.exe`
+  5 Clean, 6 Deploy, 7 Test HTTP, 8 Test QuickBooks; 11 show, 12 switch off, 13 undo the QuickBooks
+  autostarts on the Windows host). Deploy uploads `apic.exe`
   to the host and signs it; the first run prompts for host/user/password and
   saves them to `.env`
 - `ask.d/lib.sh` / `ask.d/askpass` — deploy helpers: shared SSH transport

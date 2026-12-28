@@ -14,6 +14,7 @@ task_id() {
 group_rank() {
   case "$1" in
     APIC) printf '1' ;;
+    WINDOWS) printf '2' ;;
     *) printf '9' ;;
   esac
 }

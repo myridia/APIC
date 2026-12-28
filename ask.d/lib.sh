@@ -132,3 +132,13 @@ apic_report() {
     failed=1
   fi
 }
+
+apic_powershell() {
+  command -v iconv >/dev/null 2>&1 || {
+    printf "  iconv is required\n"
+    return 1
+  }
+  loader='$s=[Console]::In.ReadToEnd(); . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s))))'
+  enc=$(printf '%s' "$loader" | iconv -t UTF-16LE | base64 | tr -d '\n') || return 1
+  base64 < "$1" | tr -d '\n' | apic_ssh "$APIC_USER@$APIC_HOST" powershell.exe -NoProfile -OutputFormat Text -EncodedCommand "$enc"
+}
